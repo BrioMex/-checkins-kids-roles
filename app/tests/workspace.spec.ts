@@ -367,3 +367,82 @@ test("un puesto inactivo con persona sigue visible y marcado, pero deja de ser p
     expect((await mock.db.query<{ count: number }>("select count(*)::integer as count from public.assignments")).rows[0].count).toBe(42);
   } finally { await mock.close(); }
 });
+test("Roles de mi área solo es visible para coordinación y administración, y permite gestionar el mes completo", async ({ browser, context, page }, info) => {
+  const mock = await backend();
+  const coordContext = await browser.newContext();
+  const volunteerContext = await browser.newContext();
+  try {
+    await mock.db.exec("select public.generate_schedule('2099-01-11','2099-02-01')");
+    await mock.attach(volunteerContext, "volunteer");
+    const volunteer = await volunteerContext.newPage();
+    await volunteer.goto("/");
+    await expect(volunteer.getByRole("button", { name: "Roles por área", exact: true })).toBeVisible();
+    await expect(volunteer.getByRole("button", { name: "Roles de mi área", exact: true })).toHaveCount(0);
+
+    await mock.attach(coordContext, "coordinator");
+    const coordinator = await coordContext.newPage();
+    await coordinator.goto("/");
+    await coordinator.getByRole("button", { name: "Roles de mi área", exact: true }).click();
+    await expect(coordinator.getByRole("heading", { name: "Roles de Kinder." })).toBeVisible();
+    await expect(coordinator.getByLabel("Seleccionar área", { exact: true })).toHaveCount(0);
+    await expect(coordinator.locator(".month-day")).toHaveCount(4);
+    await expect(coordinator.locator(".area-card")).toHaveCount(12);
+    await expect(coordinator.locator('[data-action="edit-assignment"]')).toHaveCount(36);
+    await coordinator.locator('.month-day[data-date="2099-01-11"] .area-card').nth(1).locator('[data-action="edit-assignment"]').first().click();
+    await coordinator.getByLabel("Voluntario", { exact: true }).selectOption(people.clara);
+    await coordinator.getByLabel("Nota para el equipo (opcional)").fill("Traer material de Kinder");
+    await coordinator.getByRole("button", { name: "Guardar cambios", exact: true }).click();
+    await expect(coordinator.getByRole("dialog")).not.toBeVisible();
+    await expect(coordinator.locator('.month-day[data-date="2099-01-11"]')).toContainText("Clara Ejemplo");
+    await expect(coordinator.locator('.month-day[data-date="2099-01-11"]')).toContainText("Traer material de Kinder");
+    await coordinator.getByRole("button", { name: "Avanzado", exact: true }).click();
+    await expect(coordinator.locator(".month-matrix tbody tr")).toHaveCount(12);
+    await coordinator.locator('.month-matrix tbody tr[data-date="2099-01-04"]').nth(2).locator('[data-action="edit-assignment"]').first().click();
+    await coordinator.getByLabel("Voluntario", { exact: true }).selectOption(people.ana);
+    await coordinator.getByRole("button", { name: "Guardar cambios", exact: true }).click();
+    await expect(coordinator.getByRole("dialog")).not.toBeVisible();
+    await expect(coordinator.locator('.month-matrix tbody tr[data-date="2099-01-04"]').nth(2)).toContainText("Ana Ejemplo");
+    await coordinator.getByRole("button", { name: "Mes siguiente", exact: true }).click();
+    await expect(coordinator.getByLabel("Mes del rol", { exact: true })).toHaveValue("2099-02");
+    await expect(coordinator.locator(".month-matrix tbody tr")).toHaveCount(3);
+    await coordinator.getByRole("button", { name: "Sencillo", exact: true }).click();
+    await expect(coordinator.locator(".month-day")).toHaveCount(1);
+    await expect(coordinator.locator('.month-day[data-date="2099-02-01"] .area-card')).toHaveCount(3);
+    expect(await coordinator.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+    await mock.attach(context, "admin");
+    await interceptPrint(page);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Roles de mi área", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Roles de Babies." })).toBeVisible();
+    const areaSelect = page.getByLabel("Seleccionar área", { exact: true });
+    await expect(areaSelect.locator("option")).toHaveText(["Babies", "Kinder", "Kids", "Preteens", "Check-in"]);
+    await areaSelect.selectOption("kinder");
+    await expect(page.getByRole("heading", { name: "Roles de Kinder." })).toBeVisible();
+    await expect(page.locator('.month-day[data-date="2099-01-11"]')).toContainText("Clara Ejemplo");
+    await page.locator('.month-day[data-date="2099-01-18"] .area-card').first().locator('[data-action="edit-assignment"]').first().click();
+    await page.getByLabel("Voluntario", { exact: true }).selectOption(people.clara);
+    await page.getByRole("button", { name: "Guardar cambios", exact: true }).click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+    await expect(page.locator('.month-day[data-date="2099-01-18"]')).toContainText("Clara Ejemplo");
+    await page.getByLabel("Mes del rol", { exact: true }).selectOption("2099-02");
+    await expect(page.locator(".month-day")).toHaveCount(1);
+    await expect(page.locator('.month-day[data-date="2099-02-01"]')).toBeVisible();
+    await page.getByRole("button", { name: "Imprimir rol", exact: true }).click();
+    await expect(page.getByLabel("Fechas a imprimir")).toHaveValue("month");
+    await page.getByRole("button", { name: "Imprimir", exact: true }).click();
+    const root = page.locator("#print-roles");
+    await expect(root.locator(".print-sheet")).toHaveCount(1);
+    await expect(root.locator(".print-sheet")).toHaveAttribute("data-date", "2099-02-01");
+    await expect(root.getByRole("table", { name: "Kinder", exact: true })).toHaveCount(1);
+    await expect(root.getByRole("table")).toHaveCount(1);
+    await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+    await page.getByLabel("Mes del rol", { exact: true }).selectOption("2099-01");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("roles-mi-area.png"), fullPage: true });
+  } finally {
+    await volunteerContext.close();
+    await coordContext.close();
+    await mock.close();
+  }
+});

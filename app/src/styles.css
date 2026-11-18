@@ -54,6 +54,28 @@ textarea.form-control { resize: vertical; min-height: 80px; line-height: 1.7; }
 .local-status { white-space: normal; line-height: 1.6; }
 .form-error:empty { display: none; }
 [hidden] { display: none !important; }
+.capitalize-text { text-transform: capitalize; }
+.month-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.schedule-toolbar + .permission-note, .schedule-toolbar + .active-filters, .schedule-toolbar + .table-wrap { margin-top: 18px; }
+.month-day + .month-day { border-top: 1px solid var(--line); }
+.month-day-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 20px 24px 14px; }
+.month-day-head h3 { font-size: 13px; font-weight: 620; color: var(--ink); text-transform: capitalize; }
+.month-matrix th, .month-matrix td { vertical-align: top; }
+.month-matrix tr.month-date-start > th, .month-matrix tr.month-date-start > td { border-top: 2px solid #dfe4d6; }
+.month-matrix tbody tr:first-child > th, .month-matrix tbody tr:first-child > td { border-top: 1px solid #edf0e7; }
+.matrix-date { background: transparent; color: var(--ink); font-size: 11px; font-weight: 600; text-transform: capitalize; white-space: nowrap; }
+.matrix-service { white-space: nowrap; }
+.matrix-service strong { margin-top: 0; font-size: 11px; font-weight: 600; }
+.matrix-service span { display: block; font-size: 10px; color: #6f7a62; margin-top: 3px; }
+.matrix-slot { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 7px 9px; border-radius: 7px; text-align: left; min-width: 135px; border: 1px solid transparent; }
+button.matrix-slot:hover { background: #f5f7f0; border-color: #dfe4d6; }
+.matrix-slot.empty-slot { border: 1px dashed #e3e2cf; background: #fcfcf7; }
+button.matrix-slot.empty-slot:hover { background: #f5f7f0; border-color: #c7d1b6; }
+.matrix-person { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 550; color: var(--ink); }
+.matrix-person .avatar { width: 26px; height: 26px; font-size: 9px; }
+.matrix-slot .vacant-name { color: #8b773e; font-size: 10px; font-weight: 500; }
+.matrix-note { font-size: 9px; color: #6f7a62; line-height: 1.45; overflow-wrap: anywhere; }
+.matrix-empty { color: #9aa28d; }
 #print-roles { display: none; }
 .printing-roles #print-roles { display: block; position: absolute; left: -100000px; top: 0; }
 .print-sheet { width: 190mm; height: 254mm; break-after: page; break-inside: avoid; }
@@ -93,6 +115,9 @@ textarea.form-control { resize: vertical; min-height: 80px; line-height: 1.7; }
   .date-select > .icon { display: none; }
   .prototype-note button { display: flex; }
   .settings-body .empty-actions .button { white-space: normal; }
+  .nav-item span { line-height: 1.2; }
+  .filter-group > .search-box:only-child { width: 100%; }
+  .month-day-head { padding: 16px 15px 12px; }
 }
 @media print {
   .topbar, .auth-footer, .empty-actions { display: none; }

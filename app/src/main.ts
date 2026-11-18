@@ -1,6 +1,6 @@
 import "./styles.css";
 import { ApiError, WorkspaceApi, configuration } from "./api";
-import { canEdit, today, type Snapshot } from "./schema";
+import { canEdit, canViewMyArea, manageableAreas, today, type AreaId, type Snapshot } from "./schema";
 import { dialogView, type EditContext, type DialogKind } from "./dialogs";
 import { readWorkbook, type WorkbookPayload } from "./importer";
 import { gateView, workspaceView, type Page, type ViewState } from "./view";
@@ -31,7 +31,7 @@ let refreshTask: Promise<void> | null = null;
 let refreshRequested = false;
 let forceRequested = false;
 const ui: ViewState = {
-  page: "schedule", mode: "simple", date: "", occurrenceId: "", area: "all", query: "",
+  page: "schedule", mode: "simple", date: "", occurrenceId: "", month: "", myArea: "babies", area: "all", query: "",
   pendingOnly: false, editable: false, status: "Comprobando conexión…", lastRead: "", update: false
 };
 const message = (error: unknown) => error instanceof Error ? error.message : "Error inesperado. Intenta actualizar y vuelve a comprobar la conexión.";
@@ -53,6 +53,17 @@ function reconcileSelection() {
   }
   const occurrences = snapshot.occurrences.filter((o) => o.date === ui.date);
   if (!occurrences.some((o) => o.id === ui.occurrenceId)) ui.occurrenceId = occurrences[0]?.id ?? "";
+  const months = [...new Set(dates.map((d) => d.slice(0, 7)))].sort();
+  if (!months.includes(ui.month)) {
+    const targetMonth = ui.date ? ui.date.slice(0, 7) : today(snapshot.settings.timezone).slice(0, 7);
+    ui.month = months.find((m) => m >= targetMonth) ?? months.at(-1) ?? "";
+  }
+  const allowed = manageableAreas(snapshot);
+  if (!allowed.length) {
+    if (ui.page === "my-area") ui.page = "schedule";
+  } else if (!allowed.includes(ui.myArea)) {
+    ui.myArea = allowed[0];
+  }
 }
 function stopWatching() {
   if (timer) clearInterval(timer);
@@ -66,6 +77,9 @@ function clearWorkspace() {
   stopWatching();
   snapshot = null;
   clearPrint();
+  ui.page = "schedule";
+  ui.month = "";
+  ui.myArea = "babies";
   ui.editable = false;
   currentUser = "";
   refreshRequested = false;
@@ -207,7 +221,7 @@ function openEditor(kind: DialogKind, id: string | null = null) {
   edit = { kind, id, version };
   importPayload = null;
   lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  dialog.innerHTML = dialogView(snapshot, edit);
+  dialog.innerHTML = dialogView(snapshot, edit, null, { page: ui.page, month: ui.month });
   dialog.showModal();
   const field = dialog.querySelector<HTMLElement>("input:not([type=checkbox]), select, textarea");
   field?.focus();
@@ -270,8 +284,10 @@ document.addEventListener("click", (event) => {
   else if (action === "refresh") void refresh(true);
   else if (action === "navigate" || action === "navigate-settings") {
     event.preventDefault();
-    ui.page = action === "navigate-settings" ? "settings" : target.dataset.page as Page;
+    const nextPage = action === "navigate-settings" ? "settings" : target.dataset.page as Page;
+    ui.page = nextPage === "my-area" && !canViewMyArea(snapshot) ? "schedule" : nextPage;
     ui.query = ""; ui.area = "all"; ui.pendingOnly = false;
+    reconcileSelection();
     render();
     document.querySelector<HTMLElement>("#main")?.focus({ preventScroll: true });
     window.scrollTo({ top: 0 });
@@ -285,6 +301,13 @@ document.addEventListener("click", (event) => {
     const dates = [...new Set(snapshot.occurrences.map((o) => o.date))].sort();
     ui.date = dates[Math.max(0, Math.min(dates.length - 1, dates.indexOf(ui.date) + (action === "next" ? 1 : -1)))];
     reconcileSelection();
+    render();
+  } else if (action === "prev-month" || action === "next-month") {
+    const months = [...new Set(snapshot.occurrences.map((o) => o.date.slice(0, 7)))].sort();
+    if (!months.length) return;
+    const current = months.indexOf(ui.month);
+    const baseIndex = current === -1 ? 0 : current;
+    ui.month = months[Math.max(0, Math.min(months.length - 1, baseIndex + (action === "next-month" ? 1 : -1)))];
     render();
   } else if (action === "print") openEditor("print");
   else if (action === "export") exportData();
@@ -305,6 +328,11 @@ document.addEventListener("change", (event) => {
     return;
   }
   if (target.id === "date") { ui.date = target.value; reconcileSelection(); }
+  else if (target.id === "month") ui.month = target.value;
+  else if (target.id === "my-area") {
+    if (snapshot && manageableAreas(snapshot).includes(target.value as AreaId)) ui.myArea = target.value as AreaId;
+    else return;
+  }
   else if (target.id === "area") ui.area = target.value;
   else return;
   render();
@@ -337,7 +365,7 @@ dialog.addEventListener("submit", (event) => {
   if (context.kind === "print") {
     try {
       const range = val("range");
-      if (range !== "selected" && range !== "all") throw new Error("Selecciona las fechas que quieres imprimir.");
+      if (range !== "selected" && range !== "month" && range !== "all") throw new Error("Selecciona las fechas que quieres imprimir.");
       printRoot.innerHTML = printView(snapshot, ui, range);
       document.body.classList.add("printing-roles");
       fitPrintPages(printRoot);

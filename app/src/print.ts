@@ -1,15 +1,18 @@
 import { areas, escapeHtml as e, visibleAssignments, type Snapshot } from "./schema";
 import { matchesAssignment, prettyDate, type ViewState } from "./view";
 
-export function printView(s: Snapshot, ui: ViewState, range: "selected" | "all") {
-  const slots = visibleAssignments(s).filter((a) => (ui.area === "all" || a.areaId === ui.area) && matchesAssignment(s, a, ui));
+export function printView(s: Snapshot, ui: ViewState, range: "selected" | "month" | "all") {
+  const activeArea = ui.page === "my-area" ? ui.myArea : ui.area;
+  const slots = visibleAssignments(s).filter((a) => (activeArea === "all" || a.areaId === activeArea) && matchesAssignment(s, a, ui));
   const byPosition = new Map(slots.map((a) => [`${a.occurrenceId}:${a.positionId}`, a]));
   const included = new Set(slots.map((a) => a.occurrenceId));
-  const dates = [...new Set(s.occurrences.filter((o) => included.has(o.id) && (range === "all" || o.date === ui.date)).map((o) => o.date))].sort();
+  const dates = [...new Set(s.occurrences.filter((o) => included.has(o.id) && (
+    range === "all" || (range === "month" ? o.date.slice(0, 7) === ui.month : o.date === ui.date)
+  )).map((o) => o.date))].sort();
   if (!dates.length) throw new Error("No hay puestos que coincidan con los filtros para las fechas elegidas.");
   const people = new Map(s.volunteers.map((v) => [v.id, v.name]));
   const filters = [
-    ui.area !== "all" ? areas.find((a) => a.id === ui.area)?.name : "",
+    activeArea !== "all" ? areas.find((a) => a.id === activeArea)?.name : "",
     ui.query ? `Nombre: ${ui.query}` : "",
     ui.pendingOnly ? "Solo pendientes" : "",
     ui.page === "mine" ? "Mi participación" : ""

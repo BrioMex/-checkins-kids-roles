@@ -1,5 +1,5 @@
 import { areas, dayNames, escapeHtml as e, quarterEnd, roleNames, today, type Snapshot } from "./schema";
-import { prettyDate, icon } from "./view";
+import { prettyDate, prettyMonth, icon, type Page } from "./view";
 import type { WorkbookPayload } from "./importer";
 
 export type DialogKind = "assignment" | "volunteer" | "service" | "position" | "grant" | "settings" | "generate" | "import" | "print";
@@ -16,7 +16,7 @@ function checks(selected: string[]) {
 const active = (value: boolean) => `<label class="active-checkbox"><input type="checkbox" name="active" ${value ? "checked" : ""}> Activo</label>`;
 const note = (value: string, label = "Nota para el equipo (opcional)") => `<label class="form-field" for="field-note">${label}</label><textarea class="form-control" id="field-note" name="note" rows="3" maxlength="300">${e(value)}</textarea>`;
 const option = (value: string, label: string, selected: boolean) => `<option value="${e(value)}" ${selected ? "selected" : ""}>${e(label)}</option>`;
-export function dialogView(s: Snapshot, edit: EditContext, payload: WorkbookPayload | null = null) {
+export function dialogView(s: Snapshot, edit: EditContext, payload: WorkbookPayload | null = null, printContext?: { page: Page; month: string }) {
   let title = "", description = "", fields = "", submit = "Guardar cambios";
   if (edit.kind === "assignment") {
     const a = s.assignments.find((v) => v.id === edit.id);
@@ -72,9 +72,14 @@ export function dialogView(s: Snapshot, edit: EditContext, payload: WorkbookPayl
       '<p class="field-help">Máximo 121 días. Si vas a importar tu Excel, hazlo antes de generar el primer periodo.</p>';
     submit = "Generar sin borrar";
   } else if (edit.kind === "print") {
+    const isMyArea = printContext?.page === "my-area";
     title = "Imprimir rol.";
-    description = "Una hoja por día, con una tabla por área y todos los horarios. Se respetan los filtros de área, nombre, pendientes y Mi participación. Las fechas sin coincidencias se omiten.";
-    fields = select("Fechas a imprimir", "range", option("selected", "Solo el día seleccionado", true) + option("all", "Todos los días", false)) +
+    description = isMyArea
+      ? "Una hoja por día del área seleccionada, con todos los horarios. Se respetan los filtros activos. Las fechas sin coincidencias se omiten."
+      : "Una hoja por día, con una tabla por área y todos los horarios. Se respetan los filtros de área, nombre, pendientes y Mi participación. Las fechas sin coincidencias se omiten.";
+    fields = select("Fechas a imprimir", "range", (isMyArea
+      ? option("month", `Todo el mes (${prettyMonth(printContext.month) || "seleccionado"})`, true)
+      : option("selected", "Solo el día seleccionado", true)) + option("all", "Todos los días", false)) +
       '<p class="field-help">El contenido se reduce si hace falta para que cada día quepa en una hoja tamaño Carta. Se conservan las notas.</p>';
     submit = "Imprimir";
   } else {

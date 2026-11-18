@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { configuration, WorkspaceApi } from "../src/api";
-import { quarterEnd, escapeHtml } from "../src/schema";
+import { quarterEnd, escapeHtml, canViewMyArea, manageableAreas, type Snapshot } from "../src/schema";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -38,5 +38,21 @@ describe("configuración y fechas", () => {
   });
   it("escapa valores introducidos por las personas antes de mostrarlos", () => {
     expect(escapeHtml('<img src=x onerror="alert(1)">')).toBe("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+  });
+  it("restringe Roles de mi área a administradores y coordinadores", () => {
+    const baseSnapshot = {
+      revision: 1,
+      settings: { name: "Test", timezone: "America/Mexico_City", version: 1 },
+      volunteers: [], services: [], positions: [], occurrences: [], assignments: [], activity: [], grants: []
+    };
+    const admin = { ...baseSnapshot, actor: { id: "11111111-1111-4111-8111-111111111111", role: "admin" as const, areas: [], volunteerId: null } } as Snapshot;
+    const coord = { ...baseSnapshot, actor: { id: "22222222-2222-4222-8222-222222222222", role: "coordinator" as const, areas: ["kinder" as const], volunteerId: null } } as Snapshot;
+    const vol = { ...baseSnapshot, actor: { id: "33333333-3333-4333-8333-333333333333", role: "volunteer" as const, areas: [], volunteerId: null } } as Snapshot;
+    expect(canViewMyArea(admin)).toBe(true);
+    expect(manageableAreas(admin)).toEqual(["babies", "kinder", "kids", "preteens", "checkin"]);
+    expect(canViewMyArea(coord)).toBe(true);
+    expect(manageableAreas(coord)).toEqual(["kinder"]);
+    expect(canViewMyArea(vol)).toBe(false);
+    expect(manageableAreas(vol)).toEqual([]);
   });
 });

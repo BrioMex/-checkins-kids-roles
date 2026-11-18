@@ -52,6 +52,12 @@ export const dayNames = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "
 export function canEdit(snapshot: Snapshot, area: AreaId) {
   return snapshot.actor.role === "admin" || (snapshot.actor.role === "coordinator" && snapshot.actor.areas.includes(area));
 }
+export function manageableAreas(snapshot: Snapshot): AreaId[] {
+  return snapshot.actor.role === "admin" ? [...areaIds] : snapshot.actor.role === "coordinator" ? [...snapshot.actor.areas] : [];
+}
+export function canViewMyArea(snapshot: Snapshot) {
+  return manageableAreas(snapshot).length > 0;
+}
 export function visibleAssignments(snapshot: Snapshot) {
   const active = new Set(snapshot.positions.filter((p) => p.active).map((p) => p.id));
   return snapshot.assignments.filter((a) => active.has(a.positionId) || a.volunteerId !== null);
