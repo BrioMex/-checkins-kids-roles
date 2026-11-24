@@ -1,8 +1,8 @@
-import { areas, dayNames, escapeHtml as e, quarterEnd, roleNames, today, type Snapshot } from "./schema";
+import { areas, dayNames, escapeHtml as e, kidGroups, monthBounds, quarterEnd, roleNames, today, type Snapshot } from "./schema";
 import { prettyDate, prettyMonth, icon, type Page } from "./view";
 import type { WorkbookPayload } from "./importer";
 
-export type DialogKind = "assignment" | "volunteer" | "service" | "position" | "grant" | "settings" | "generate" | "import" | "print";
+export type DialogKind = "assignment" | "attendance" | "volunteer" | "service" | "position" | "grant" | "settings" | "generate" | "import" | "print";
 export type EditContext = { kind: DialogKind; id: string | null; version: number };
 function field(label: string, name: string, value: string, options = "") {
   return `<label class="form-field" for="field-${name}">${label}</label><input class="form-control" id="field-${name}" name="${name}" value="${e(value)}" ${options}>`;
@@ -71,6 +71,64 @@ export function dialogView(s: Snapshot, edit: EditContext, payload: WorkbookPayl
     fields = field("Desde", "start", start, 'type="date" required') + field("Hasta (incluido)", "end", quarterEnd(start), 'type="date" required') +
       '<p class="field-help">Máximo 121 días. Si vas a importar tu Excel, hazlo antes de generar el primer periodo.</p>';
     submit = "Generar sin borrar";
+  } else if (edit.kind === "attendance") {
+    const currentDay = today(s.settings.timezone);
+    const serviceTemplates = s.services.length ? s.services : [{ id: "", name: "Primero", day: 0, time: "09:00", active: true, version: 1 }];
+    const activeTemplates = serviceTemplates.filter((sv) => sv.active);
+    const presets = activeTemplates.length ? activeTemplates : serviceTemplates;
+    let slotDate = currentDay;
+    let slotTime = presets[0]?.time ?? "09:00";
+    let slotName = presets[0]?.name ?? "Reunión";
+    let meetingFields = "";
+
+    if (edit.id) {
+      const [d, t] = edit.id.split("|");
+      slotDate = d;
+      slotTime = t;
+      const existingRec = s.attendance.find((r) => r.date === slotDate && r.time === slotTime);
+      const occ = s.occurrences.find((o) => o.date === slotDate && o.time === slotTime);
+      slotName = existingRec?.serviceName ?? occ?.name ?? "Reunión";
+      description = `${prettyDate(slotDate)} · ${slotName} ${slotTime}`;
+      meetingFields = `<input type="hidden" id="field-date" name="date" value="${e(slotDate)}"><input type="hidden" id="field-time" name="time" value="${e(slotTime)}"><input type="hidden" id="field-serviceName" name="serviceName" value="${e(slotName)}">`;
+    } else if (s.actor.role === "volunteer") {
+      const todayOccs = s.occurrences.filter((o) => o.date === currentDay).sort((a, b) => a.time.localeCompare(b.time));
+      const chosen = todayOccs.find((o) => !s.attendance.some((r) => r.date === o.date && r.time === o.time)) ?? todayOccs[0];
+      if (!chosen) throw new Error("No hay reuniones programadas hoy para registrar asistencia.");
+      slotDate = chosen.date;
+      slotTime = chosen.time;
+      slotName = chosen.name;
+      description = `Reuniones de hoy (${prettyDate(currentDay)})`;
+      meetingFields = select("Reunión de hoy", "slotKey", todayOccs.map((o) => {
+        const hasRec = s.attendance.some((r) => r.date === o.date && r.time === o.time);
+        return option(`${o.date}|${o.time}|${o.name}`, `${o.name} · ${o.time}${hasRec ? " (con registro)" : ""}`, o.id === chosen.id);
+      }).join("")) + `<input type="hidden" id="field-date" name="date" value="${e(slotDate)}"><input type="hidden" id="field-time" name="time" value="${e(slotTime)}"><input type="hidden" id="field-serviceName" name="serviceName" value="${e(slotName)}">`;
+    } else {
+      const isAdmin = s.actor.role === "admin";
+      const bounds = monthBounds(currentDay);
+      const currentMonthOccs = s.occurrences.filter((o) => o.date.slice(0, 7) === currentDay.slice(0, 7)).sort((a, b) => b.date.localeCompare(a.date) || a.time.localeCompare(b.time));
+      const suggested = currentMonthOccs.find((o) => o.date <= currentDay && !s.attendance.some((r) => r.date === o.date && r.time === o.time))
+        ?? currentMonthOccs[0];
+      if (suggested) {
+        slotDate = suggested.date;
+        slotTime = suggested.time;
+        slotName = suggested.name;
+      }
+      const matchedPreset = presets.find((p) => p.time === slotTime && p.name === slotName);
+      description = isAdmin
+        ? "Puedes registrar asistencia de cualquier fecha, incluidos meses y años anteriores sin periodo generado."
+        : `Coordinación puede registrar o modificar asistencia del mes corriente (${prettyMonth(currentDay.slice(0, 7))}).`;
+      const dateAttrs = isAdmin ? 'type="date" required' : `type="date" required min="${bounds.start}" max="${bounds.end}"`;
+      meetingFields = field("Fecha de la reunión", "date", slotDate, dateAttrs) +
+        select("Horario predefinido", "preset", presets.map((p) => option(`${p.time}|${p.name}`, `${p.name} · ${p.time}`, matchedPreset?.id === p.id)).join("") + option("custom", "Otro horario personalizado", !matchedPreset)) +
+        `<div class="attendance-inputs"><div>${field("Hora", "time", slotTime, 'type="time" required')}</div><div>${field("Nombre de reunión", "serviceName", slotName, 'required maxlength="60"')}</div></div>`;
+    }
+
+    const existing = s.attendance.find((r) => r.date === slotDate && r.time === slotTime);
+    title = existing ? "Actualizar asistencia Kids." : "Registrar asistencia Kids.";
+    const groupFields = `<div class="attendance-inputs">${kidGroups.map((g) => `<div><label class="form-field" for="field-${g.id}">${g.name}</label><input class="form-control" id="field-${g.id}" name="${g.id}" type="number" min="0" max="500" step="1" required value="${existing ? existing[g.id] : 0}"></div>`).join("")}</div>`;
+    fields = meetingFields + `<input type="hidden" name="version" value="${existing?.version ?? 0}">` + groupFields +
+      '<p class="field-help">Registra solo cantidades por grupo. No escribas nombres ni datos personales de menores.</p>' + note(existing?.note ?? "");
+    submit = existing ? "Actualizar asistencia" : "Guardar asistencia";
   } else if (edit.kind === "print") {
     const isMyArea = printContext?.page === "my-area";
     title = "Imprimir rol.";
@@ -97,5 +155,5 @@ export function dialogView(s: Snapshot, edit: EditContext, payload: WorkbookPayl
       submit = "Previsualizar archivo";
     }
   }
-  return `<form id="edit-form"><div class="dialog-heading"><span class="area-icon sage">${icon(edit.kind === "assignment" ? "users" : "settings")}</span><button type="button" class="icon-button" data-action="close-dialog" aria-label="Cerrar">${icon("close")}</button></div><p class="eyebrow">JUNTOS LO HACEMOS POSIBLE</p><h2 id="dialog-title">${title}</h2><p class="dialog-description">${e(description)}</p>${fields}<p id="form-error" class="form-error" role="alert"></p><div class="dialog-footer"><button type="button" class="button secondary" data-action="close-dialog">Cancelar</button><button type="submit" class="button primary">${submit}</button></div><p class="dialog-local">${icon("shield")} ${edit.kind === "print" ? "Imprime la última lectura disponible. No modifica los datos." : edit.kind === "import" && !payload ? "El archivo se analiza localmente." : "El servidor valida tus permisos antes de guardar."}</p></form>`;
+  return `<form id="edit-form"><div class="dialog-heading"><span class="area-icon sage">${icon(edit.kind === "assignment" ? "users" : edit.kind === "attendance" ? "kids" : "settings")}</span><button type="button" class="icon-button" data-action="close-dialog" aria-label="Cerrar">${icon("close")}</button></div><p class="eyebrow">JUNTOS LO HACEMOS POSIBLE</p><h2 id="dialog-title">${title}</h2><p class="dialog-description">${e(description)}</p>${fields}<p id="form-error" class="form-error" role="alert"></p><div class="dialog-footer"><button type="button" class="button secondary" data-action="close-dialog">Cancelar</button><button type="submit" class="button primary">${submit}</button></div><p class="dialog-local">${icon("shield")} ${edit.kind === "print" ? "Imprime la última lectura disponible. No modifica los datos." : edit.kind === "import" && !payload ? "El archivo se analiza localmente." : "El servidor valida tus permisos antes de guardar."}</p></form>`;
 }

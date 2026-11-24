@@ -22,6 +22,7 @@ type Database = {
       save_settings: Rpc<{ p_name: string; p_timezone: string; p_version: number }>;
       generate_schedule: Rpc<{ p_start: string; p_end: string }, number>;
       import_workbook: Rpc<{ p_payload: Json }, number>;
+      save_attendance: Rpc<{ p_date: string; p_time: string; p_service_name: string; p_babies: number; p_kinder: number; p_kids: number; p_preteens: number; p_note: string; p_version: number }, string>;
     };
   };
 };
@@ -39,7 +40,8 @@ export class WorkspaceApi {
     const { data, error } = await this.client.rpc(name, args);
     if (error) {
       const message = error.code === "23505" ? "Hay un dato duplicado: revisa los puestos, horarios y voluntarios del servicio." :
-        error.code === "40001" ? "Otra persona cambió este registro. Cierra el formulario, actualiza y vuelve a intentarlo." : error.message;
+        error.code === "40001" ? "Otra persona cambió este registro. Cierra el formulario, actualiza y vuelve a intentarlo." :
+        error.code === "PGRST202" && name === "save_attendance" ? "Falta aplicar la migración 202611240001_kids_attendance.sql en el SQL Editor de Supabase para guardar asistencia." : error.message;
       throw new ApiError(message, error.code);
     }
     return data;

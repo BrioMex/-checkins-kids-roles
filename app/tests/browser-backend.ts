@@ -5,6 +5,7 @@ import type { BrowserContext, WebSocketRoute } from "@playwright/test";
 export const actors = {
   admin: "11111111-1111-4111-8111-111111111111",
   coordinator: "22222222-2222-4222-8222-222222222222",
+  observer: "44444444-4444-4444-8444-444444444444",
   volunteer: "33333333-3333-4333-8333-333333333333"
 };
 export const people = {
@@ -24,6 +25,8 @@ export async function backend(empty = false) {
     grant usage on schema auth to authenticated;
   `);
   await db.exec(await readFile(new URL("../supabase/migrations/202611030001_workspace.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../supabase/migrations/202611030002_import_safe_delete.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../supabase/migrations/202611240001_kids_attendance.sql", import.meta.url), "utf8"));
   for (const [role, id] of Object.entries(actors)) {
     await db.query("insert into auth.users values($1)", [id]);
     await db.query("insert into auth.identities values($1,'google',$2)", [id, JSON.stringify({ email: `${role}@example.test`, email_verified: true })]);

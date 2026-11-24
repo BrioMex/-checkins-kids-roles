@@ -1,8 +1,10 @@
 import { z } from "zod";
 
 export const areaIds = ["babies", "kinder", "kids", "preteens", "checkin"] as const;
+export const kidGroupIds = ["babies", "kinder", "kids", "preteens"] as const;
 export const areaId = z.enum(areaIds);
-export const role = z.enum(["admin", "coordinator", "volunteer"]);
+export const kidGroupId = z.enum(kidGroupIds);
+export const role = z.enum(["admin", "coordinator", "observer", "volunteer"]);
 export const date = z.iso.date();
 export const time = z.string().regex(/^\d{2}:\d{2}$/);
 export const volunteerSchema = z.object({
@@ -20,6 +22,15 @@ export const grantSchema = z.object({
   id: z.uuid(), email: z.email(), role, areas: z.array(areaId),
   volunteerId: z.uuid().nullable(), active: z.boolean(), version: z.number().int()
 });
+export const attendanceSchema = z.object({
+  id: z.uuid(), occurrenceId: z.uuid().nullable().default(null),
+  date, time, serviceName: z.string().min(1).max(60),
+  babies: z.number().int().min(0).max(500),
+  kinder: z.number().int().min(0).max(500),
+  kids: z.number().int().min(0).max(500),
+  preteens: z.number().int().min(0).max(500),
+  note: z.string(), version: z.number().int()
+});
 export const snapshotSchema = z.object({
   revision: z.number().int(),
   actor: z.object({ id: z.uuid(), role, areas: z.array(areaId), volunteerId: z.uuid().nullable() }),
@@ -32,13 +43,16 @@ export const snapshotSchema = z.object({
     id: z.uuid(), occurrenceId: z.uuid(), areaId, positionId: z.uuid(),
     volunteerId: z.uuid().nullable(), note: z.string(), version: z.number().int()
   })),
+  attendance: z.array(attendanceSchema).default([]),
   activity: z.array(z.object({ id: z.string(), at: z.string(), actor: z.string(), text: z.string(), detail: z.string() })),
   grants: z.array(grantSchema)
 });
 export type Snapshot = z.infer<typeof snapshotSchema>;
 export type Volunteer = Snapshot["volunteers"][number];
 export type Assignment = Snapshot["assignments"][number];
+export type AttendanceRecord = Snapshot["attendance"][number];
 export type AreaId = z.infer<typeof areaId>;
+export type KidGroupId = z.infer<typeof kidGroupId>;
 export type AccessRole = z.infer<typeof role>;
 export const areas: { id: AreaId; name: string; color: string; symbol: string }[] = [
   { id: "babies", name: "Babies", color: "peach", symbol: "✿" },
@@ -47,8 +61,15 @@ export const areas: { id: AreaId; name: string; color: string; symbol: string }[
   { id: "preteens", name: "Preteens", color: "lavender", symbol: "☆" },
   { id: "checkin", name: "Check-in", color: "blue", symbol: "✓" }
 ];
-export const roleNames: Record<AccessRole, string> = { admin: "Administrador", coordinator: "Coordinador", volunteer: "Voluntario" };
+export const kidGroups: { id: KidGroupId; name: string; color: string; hex: string }[] = [
+  { id: "babies", name: "Babies", color: "peach", hex: "#d89773" },
+  { id: "kinder", name: "Kinder", color: "yellow", hex: "#cfaf53" },
+  { id: "kids", name: "Kids", color: "sage", hex: "#7d965f" },
+  { id: "preteens", name: "Preteens", color: "lavender", hex: "#9c86bf" }
+];
+export const roleNames: Record<AccessRole, string> = { admin: "Administrador", coordinator: "Coordinador", observer: "Observador", volunteer: "Voluntario" };
 export const dayNames = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+export type PageId = "schedule" | "my-area" | "mine" | "volunteers" | "stats" | "attendance" | "activity" | "settings";
 export function canEdit(snapshot: Snapshot, area: AreaId) {
   return snapshot.actor.role === "admin" || (snapshot.actor.role === "coordinator" && snapshot.actor.areas.includes(area));
 }
@@ -57,6 +78,45 @@ export function manageableAreas(snapshot: Snapshot): AreaId[] {
 }
 export function canViewMyArea(snapshot: Snapshot) {
   return manageableAreas(snapshot).length > 0;
+}
+export function canViewStats(snapshot: Snapshot) {
+  return snapshot.actor.role === "admin" || snapshot.actor.role === "coordinator" || snapshot.actor.role === "observer";
+}
+export function isCheckinToday(snapshot: Snapshot, currentDate = today(snapshot.settings.timezone)) {
+  if (snapshot.actor.role !== "volunteer" || !snapshot.actor.volunteerId) return false;
+  const todayOccIds = new Set(snapshot.occurrences.filter((o) => o.date === currentDate).map((o) => o.id));
+  return snapshot.assignments.some((a) => a.areaId === "checkin" && a.volunteerId === snapshot.actor.volunteerId && todayOccIds.has(a.occurrenceId));
+}
+export function canRecordAttendanceDate(snapshot: Snapshot, dateStr: string, currentDate = today(snapshot.settings.timezone)) {
+  if (snapshot.actor.role === "admin") return true;
+  if (snapshot.actor.role === "coordinator") return dateStr.slice(0, 7) === currentDate.slice(0, 7);
+  if (snapshot.actor.role !== "volunteer") return false;
+  return dateStr === currentDate && isCheckinToday(snapshot, currentDate);
+}
+export function canRecordAnyAttendance(snapshot: Snapshot, currentDate = today(snapshot.settings.timezone)) {
+  return snapshot.actor.role === "admin" || snapshot.actor.role === "coordinator" || isCheckinToday(snapshot, currentDate);
+}
+export function canViewAttendance(snapshot: Snapshot, currentDate = today(snapshot.settings.timezone)) {
+  return snapshot.actor.role === "admin" || snapshot.actor.role === "coordinator" || snapshot.actor.role === "observer" || isCheckinToday(snapshot, currentDate);
+}
+export function monthBounds(dateStr: string) {
+  const [y, m] = dateStr.slice(0, 7).split("-").map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const ym = dateStr.slice(0, 7);
+  return { start: `${ym}-01`, end: `${ym}-${String(lastDay).padStart(2, "0")}` };
+}
+export function allowedPages(snapshot: Snapshot): PageId[] {
+  if (snapshot.actor.role === "observer") return ["schedule", "stats", "attendance"];
+  return [
+    "schedule",
+    ...(canViewMyArea(snapshot) ? ["my-area" as const] : []),
+    "mine",
+    "volunteers",
+    ...(canViewStats(snapshot) ? ["stats" as const] : []),
+    ...(canViewAttendance(snapshot) ? ["attendance" as const] : []),
+    "activity",
+    "settings"
+  ];
 }
 export function visibleAssignments(snapshot: Snapshot) {
   const active = new Set(snapshot.positions.filter((p) => p.active).map((p) => p.id));

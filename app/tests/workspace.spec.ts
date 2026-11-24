@@ -378,10 +378,13 @@ test("Roles de mi área solo es visible para coordinación y administración, y 
     await volunteer.goto("/");
     await expect(volunteer.getByRole("button", { name: "Roles por área", exact: true })).toBeVisible();
     await expect(volunteer.getByRole("button", { name: "Roles de mi área", exact: true })).toHaveCount(0);
+    await expect(volunteer.getByRole("button", { name: "Estadísticas", exact: true })).toHaveCount(0);
+    await expect(volunteer.getByRole("button", { name: "Asistencia Kids", exact: true })).toHaveCount(0);
 
     await mock.attach(coordContext, "coordinator");
     const coordinator = await coordContext.newPage();
     await coordinator.goto("/");
+    await expect(coordinator.getByRole("button", { name: "Estadísticas", exact: true })).toBeVisible();
     await coordinator.getByRole("button", { name: "Roles de mi área", exact: true }).click();
     await expect(coordinator.getByRole("heading", { name: "Roles de Kinder." })).toBeVisible();
     await expect(coordinator.getByLabel("Seleccionar área", { exact: true })).toHaveCount(0);
@@ -443,6 +446,96 @@ test("Roles de mi área solo es visible para coordinación y administración, y 
   } finally {
     await volunteerContext.close();
     await coordContext.close();
+    await mock.close();
+  }
+});
+test("muestra estadísticas de servicio con gráficas mensuales, promedios y filtros sin desbordar", async ({ context, page }, info) => {
+  const mock = await backend();
+  try {
+    await mock.db.exec("select public.generate_schedule('2099-01-11','2099-02-01')");
+    await mock.db.query(`select public.write_assignment((select a.id from public.assignments a
+      join public.positions p on p.id=a.position_id join public.occurrences o on o.id=a.occurrence_id
+      where a.area_id='babies' and p.name='Maestro/a' and o.service_date='2099-02-01' and o.start_time='09:00'),$1,'',1)`, [people.ana]);
+    await mock.db.query(`select public.write_assignment((select a.id from public.assignments a
+      join public.positions p on p.id=a.position_id join public.occurrences o on o.id=a.occurrence_id
+      where a.area_id='kinder' and p.name='Maestro/a' and o.service_date='2099-01-11' and o.start_time='10:40'),$1,'',1)`, [people.clara]);
+    await mock.attach(context);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Estadísticas", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Estadísticas de servicio." })).toBeVisible();
+    await expect(page.locator(".bar-row")).toHaveCount(3);
+    await expect(page.locator(".bar-row").first()).toContainText("Ana Ejemplo");
+    await expect(page.locator(".bar-row").first()).toContainText("1/mes");
+    await expect(page.locator(".month-svg-chart")).toBeVisible();
+    await expect(page.locator(".stats-table tbody tr")).toHaveCount(3);
+    await page.getByRole("button", { name: "Menos", exact: true }).click();
+    await expect(page.locator(".bar-row").first()).toContainText("Beto Ejemplo");
+    await page.getByLabel("Periodo", { exact: true }).selectOption("2099-02");
+    await expect(page.locator(".stats-table thead th")).toHaveCount(5);
+    await page.getByLabel("Filtrar por área", { exact: true }).selectOption("kinder");
+    await expect(page.locator(".bar-row")).toHaveCount(2);
+    await page.getByRole("button", { name: "Limpiar filtros", exact: true }).click();
+    await expect(page.getByLabel("Periodo", { exact: true })).toHaveValue("all");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("estadisticas.png"), fullPage: true });
+  } finally { await mock.close(); }
+});
+test("Asistencia Kids permite fechas históricas a admin, mes corriente a coordinador, hoy a Check-in y solo consulta a observador", async ({ browser, context, page }, info) => {
+  const mock = await backend();
+  const volContext = await browser.newContext();
+  const obsContext = await browser.newContext();
+  try {
+    const todayDate = (await mock.db.query<{ d: string }>("select (now() at time zone 'America/Mexico_City')::date::text as d")).rows[0].d;
+    const todayDow = (await mock.db.query<{ w: number }>("select extract(dow from $1::date)::integer as w", [todayDate])).rows[0].w;
+    await mock.db.query("insert into public.services(name,weekday,start_time,active) values('Hoy',$1,'09:30',true)", [todayDow]);
+    await mock.db.query("select public.generate_schedule($1::date,$1::date)", [todayDate]);
+    await mock.db.query("update public.volunteers set area_ids=array['babies','kinder','checkin'] where id=$1", [people.ana]);
+    await mock.db.query(`select public.write_assignment((select a.id from public.assignments a
+      join public.positions p on p.id=a.position_id join public.occurrences o on o.id=a.occurrence_id
+      where a.area_id='checkin' and p.name='Check-in 1' and o.service_date=$1::date and o.start_time='09:30'),$2,'',1)`, [todayDate, people.ana]);
+
+    await mock.attach(context);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Asistencia Kids", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Asistencia Kids." })).toBeVisible();
+    // Admin registra una fecha histórica (sin periodo generado)
+    await page.getByRole("button", { name: "Registrar asistencia", exact: true }).first().click();
+    await page.getByLabel("Fecha de la reunión", { exact: true }).fill("2024-05-12");
+    await page.getByLabel("Babies", { exact: true }).fill("8");
+    await page.getByLabel("Kinder", { exact: true }).fill("14");
+    await page.getByLabel("Kids", { exact: true }).fill("22");
+    await page.getByLabel("Preteens", { exact: true }).fill("11");
+    await page.getByRole("button", { name: "Guardar asistencia", exact: true }).click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+    await expect(page.locator(".summary-grid")).toContainText("55");
+    await expect(page.locator(".year-cards")).toContainText("Año 2024");
+    await page.getByRole("button", { name: "Por día", exact: true }).first().click();
+    await expect(page.locator(".month-svg-chart").first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("asistencia-kids.png"), fullPage: true });
+
+    // Voluntario rolado en Check-in HOY solo ve/edita la reunión de hoy (no la de 2024 ni 2099)
+    await mock.attach(volContext, "volunteer");
+    const volunteer = await volContext.newPage();
+    await volunteer.goto("/");
+    await volunteer.getByRole("button", { name: "Asistencia Kids", exact: true }).click();
+    await expect(volunteer.locator(".stats-table tbody tr")).toHaveCount(1);
+    await expect(volunteer.locator('button[data-action="edit-attendance"]')).toHaveCount(1);
+
+    // Observador ve solo 3 secciones, consulta 2024 pero no puede editar nada
+    await mock.attach(obsContext, "observer");
+    const observer = await obsContext.newPage();
+    await observer.goto("/");
+    await expect(observer.locator("nav .nav-item")).toHaveText(["Roles por área", "Estadísticas", "Asistencia Kids"]);
+    await expect(observer.locator('[data-action="edit-assignment"]')).toHaveCount(0);
+    await observer.getByRole("button", { name: "Estadísticas", exact: true }).click();
+    await expect(observer.getByRole("heading", { name: "Estadísticas de servicio." })).toBeVisible();
+    await observer.getByRole("button", { name: "Asistencia Kids", exact: true }).click();
+    await expect(observer.locator(".summary-grid")).toContainText("55");
+    await expect(observer.locator('[data-action="edit-attendance"], [data-action="add-attendance"]')).toHaveCount(0);
+  } finally {
+    await obsContext.close();
+    await volContext.close();
     await mock.close();
   }
 });

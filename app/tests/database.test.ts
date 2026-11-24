@@ -44,6 +44,7 @@ beforeAll(async () => {
   `);
   await db.exec(await readFile(new URL("../supabase/migrations/202611030001_workspace.sql", import.meta.url), "utf8"));
   await db.exec(await readFile(new URL("../supabase/migrations/202611030002_import_safe_delete.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../supabase/migrations/202611240001_kids_attendance.sql", import.meta.url), "utf8"));
 });
 afterAll(async () => { await db?.close(); });
 beforeEach(async () => {
@@ -191,6 +192,75 @@ describe("PostgreSQL: acceso y persistencia", () => {
     expect(after.services).toEqual(before.services);
     expect(after.positions).toEqual(before.positions);
     expect(after.revision).toBe(before.revision);
+  });
+  it("asistencia Kids: admin cualquier fecha histórica, coordinador mes corriente, voluntario Check-in hoy y observador solo consulta", async () => {
+    const todayDate = (await db.query<{ d: string }>("select (now() at time zone 'America/Mexico_City')::date::text as d")).rows[0].d;
+    const prevMonthDate = (await db.query<{ d: string }>("select (((date_trunc('month', (now() at time zone 'America/Mexico_City')::date) - interval '5 days'))::date)::text as d")).rows[0].d;
+    const otherDaySameMonth = todayDate.endsWith("-01") ? `${todayDate.slice(0, 7)}-02` : `${todayDate.slice(0, 7)}-01`;
+    const todayDow = (await db.query<{ w: number }>("select extract(dow from $1::date)::integer as w", [todayDate])).rows[0].w;
+
+    // Creamos un servicio para el día de hoy y generamos hoy + la próxima semana
+    await rpc(admin, "save_service", [null, "Reunión Hoy", todayDow, "09:30", true, 0]);
+    const nextWeekDate = (await db.query<{ d: string }>("select ($1::date + 7)::text as d", [todayDate])).rows[0].d;
+    await rpc<number>(admin, "generate_schedule", [todayDate, nextWeekDate]);
+    await rpc(admin, "save_volunteer", [ana, "Ana Ejemplo", ["kinder", "babies", "checkin"], true, "", 1]);
+    const initial = await snapshot();
+    const viewerGrant = initial.grants.find((g) => g.email === "viewer@example.test")!;
+    await rpc(admin, "save_grant", [viewerGrant.id, viewerGrant.email, "volunteer", [], ana, true, viewerGrant.version]);
+
+    const todayOcc = initial.occurrences.find((o) => o.date === todayDate && o.time === "09:30")!;
+    const nextWeekOcc = initial.occurrences.find((o) => o.date === nextWeekDate && o.time === "09:30")!;
+
+    // 1. Admin puede registrar fechas históricas de años anteriores sin periodo generado
+    await rpc(admin, "save_attendance", ["2024-06-09", "09:00", "Primero", 10, 15, 20, 12, "Histórico 2024", 0]);
+    // 2. Coordinador puede registrar/editar fechas del mes corriente, pero NO meses anteriores ni futuros
+    await expect(rpc(coordinator, "save_attendance", ["2024-06-09", "09:00", "Primero", 11, 15, 20, 12, "", 1])).rejects.toThrow("mes corriente");
+    await expect(rpc(coordinator, "save_attendance", [prevMonthDate, "09:00", "Primero", 5, 5, 5, 5, "", 0])).rejects.toThrow("mes corriente");
+    await rpc(coordinator, "save_attendance", [otherDaySameMonth, "10:40", "Segundo", 6, 11, 16, 8, "Mes corriente", 0]);
+    await expect(rpc(coordinator, "save_attendance", [otherDaySameMonth, "10:40", "Segundo", 7, 11, 16, 8, "", 0])).rejects.toThrow("cambió");
+    await rpc(coordinator, "save_attendance", [otherDaySameMonth, "10:40", "Segundo", 7, 11, 16, 8, "Ajuste mes", 1]);
+
+    // 3. Voluntario NO rolado en Check-in hoy: no puede registrar ni ver asistencia
+    await expect(rpc(viewer, "save_attendance", [todayDate, "09:30", "Reunión Hoy", 5, 10, 15, 8, "", 0])).rejects.toThrow("Check-in hoy");
+    expect((await snapshot(viewer)).attendance).toEqual([]);
+
+    // Rolado en Check-in la próxima semana (no hoy): sigue sin acceso hoy
+    const checkinNextWeek = initial.assignments.find((a) => a.areaId === "checkin" && a.occurrenceId === nextWeekOcc.id)!;
+    await rpc(admin, "write_assignment", [checkinNextWeek.id, ana, "", checkinNextWeek.version]);
+    await expect(rpc(viewer, "save_attendance", [nextWeekDate, "09:30", "Reunión Hoy", 5, 10, 15, 8, "", 0])).rejects.toThrow("Check-in hoy");
+    expect((await snapshot(viewer)).attendance).toEqual([]);
+
+    // Rolado en Check-in HOY: puede registrar y ver SOLO la asistencia de HOY
+    const checkinToday = initial.assignments.find((a) => a.areaId === "checkin" && a.occurrenceId === todayOcc.id)!;
+    await rpc(admin, "write_assignment", [checkinToday.id, ana, "", checkinToday.version]);
+    await rpc(viewer, "save_attendance", [todayDate, "09:30", "Reunión Hoy", 4, 9, 13, 7, "Hoy en Check-in", 0]);
+    await expect(rpc(viewer, "save_attendance", [otherDaySameMonth, "10:40", "Segundo", 1, 1, 1, 1, "", 2])).rejects.toThrow("Check-in hoy");
+    const viewerSnap = await snapshot(viewer);
+    expect(viewerSnap.attendance).toHaveLength(1);
+    expect(viewerSnap.attendance[0]).toMatchObject({ date: todayDate, time: "09:30", babies: 4, kinder: 9, kids: 13, preteens: 7 });
+
+    // Validación de rangos y ausencia de escritura directa
+    await expect(rpc(admin, "save_attendance", ["2024-06-09", "09:00", "Primero", -1, 0, 0, 0, "", 1])).rejects.toThrow("entre 0 y 500");
+    await db.exec("savepoint att_direct; set role authenticated");
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [admin]);
+    await expect(db.query("insert into public.kids_attendance(service_date,start_time,service_name,babies) values('2024-01-01','09:00','Test',1)")).rejects.toThrow("permission denied");
+    await db.exec("rollback to savepoint att_direct; reset role; release savepoint att_direct");
+
+    // 4. Observador: lee TODO el historial (incluyendo 2024), no recibe actividad ni accesos, no edita nada
+    const obsId = "55555555-5555-4555-8555-555555555555";
+    await db.query("insert into auth.users values($1)", [obsId]);
+    await db.query("insert into auth.identities values($1,'google',$2)", [obsId, JSON.stringify({ email: "obs@example.test", email_verified: true })]);
+    await rpc(admin, "save_grant", [null, "obs@example.test", "observer", [], null, true, 0]);
+    await rpc(obsId, "enter_workspace");
+    const obsSnap = await snapshot(obsId);
+    expect(obsSnap.actor.role).toBe("observer");
+    expect(obsSnap.attendance).toHaveLength(3);
+    expect(obsSnap.attendance[0]).toMatchObject({ date: "2024-06-09", occurrenceId: null, babies: 10 });
+    expect(obsSnap.activity).toEqual([]);
+    expect(obsSnap.grants).toEqual([]);
+    await expect(rpc(obsId, "save_attendance", [todayDate, "09:30", "Reunión Hoy", 1, 1, 1, 1, "", 1])).rejects.toThrow("Check-in hoy");
+    await expect(rpc(obsId, "write_assignment", [checkinToday.id, null, "", checkinToday.version + 1])).rejects.toThrow("permiso");
+    await expect(rpc(obsId, "save_grant", [null, "x@example.test", "volunteer", [], null, true, 0])).rejects.toThrow("administración");
   });
 });
 

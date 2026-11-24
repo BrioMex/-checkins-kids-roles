@@ -1,6 +1,6 @@
 import "./styles.css";
 import { ApiError, WorkspaceApi, configuration } from "./api";
-import { canEdit, canViewMyArea, manageableAreas, today, type AreaId, type Snapshot } from "./schema";
+import { allowedPages, canEdit, canRecordAnyAttendance, canRecordAttendanceDate, kidGroupIds, manageableAreas, today, type AreaId, type KidGroupId, type Snapshot } from "./schema";
 import { dialogView, type EditContext, type DialogKind } from "./dialogs";
 import { readWorkbook, type WorkbookPayload } from "./importer";
 import { gateView, workspaceView, type Page, type ViewState } from "./view";
@@ -31,7 +31,9 @@ let refreshTask: Promise<void> | null = null;
 let refreshRequested = false;
 let forceRequested = false;
 const ui: ViewState = {
-  page: "schedule", mode: "simple", date: "", occurrenceId: "", month: "", myArea: "babies", area: "all", query: "",
+  page: "schedule", mode: "simple", date: "", occurrenceId: "", month: "", myArea: "babies", area: "all",
+  statsMonth: "all", statsSort: "desc",
+  attYear: "all", attMonth: "all", attTime: "all", attGroup: "all", attGranularity: "meeting", query: "",
   pendingOnly: false, editable: false, status: "Comprobando conexión…", lastRead: "", update: false
 };
 const message = (error: unknown) => error instanceof Error ? error.message : "Error inesperado. Intenta actualizar y vuelve a comprobar la conexión.";
@@ -58,12 +60,16 @@ function reconcileSelection() {
     const targetMonth = ui.date ? ui.date.slice(0, 7) : today(snapshot.settings.timezone).slice(0, 7);
     ui.month = months.find((m) => m >= targetMonth) ?? months.at(-1) ?? "";
   }
+  if (ui.statsMonth !== "all" && !months.includes(ui.statsMonth)) ui.statsMonth = "all";
+  const years = [...new Set([...dates.map((d) => d.slice(0, 4)), ...snapshot.attendance.map((r) => r.date.slice(0, 4))])].sort();
+  const attMonths = [...new Set([...months, ...snapshot.attendance.map((r) => r.date.slice(0, 7))])].sort();
+  if (ui.attYear !== "all" && !years.includes(ui.attYear)) ui.attYear = "all";
+  if (ui.attMonth !== "all" && !attMonths.includes(ui.attMonth)) ui.attMonth = "all";
   const allowed = manageableAreas(snapshot);
-  if (!allowed.length) {
-    if (ui.page === "my-area") ui.page = "schedule";
-  } else if (!allowed.includes(ui.myArea)) {
+  if (allowed.length && !allowed.includes(ui.myArea)) {
     ui.myArea = allowed[0];
   }
+  if (!allowedPages(snapshot).includes(ui.page)) ui.page = "schedule";
 }
 function stopWatching() {
   if (timer) clearInterval(timer);
@@ -80,6 +86,13 @@ function clearWorkspace() {
   ui.page = "schedule";
   ui.month = "";
   ui.myArea = "babies";
+  ui.statsMonth = "all";
+  ui.statsSort = "desc";
+  ui.attYear = "all";
+  ui.attMonth = "all";
+  ui.attTime = "all";
+  ui.attGroup = "all";
+  ui.attGranularity = "meeting";
   ui.editable = false;
   currentUser = "";
   refreshRequested = false;
@@ -206,6 +219,15 @@ function openEditor(kind: DialogKind, id: string | null = null) {
     const slot = snapshot.assignments.find((a) => a.id === id);
     if (!slot || !canEdit(snapshot, slot.areaId)) return;
     version = slot.version;
+  } else if (kind === "attendance") {
+    if (id) {
+      const [slotDate, slotTime] = id.split("|");
+      if (!slotDate || !slotTime || !canRecordAttendanceDate(snapshot, slotDate)) return;
+      version = snapshot.attendance.find((r) => r.date === slotDate && r.time === slotTime)?.version ?? 0;
+    } else if (!canRecordAnyAttendance(snapshot)) {
+      toast("No tienes permiso para registrar asistencia en este momento.");
+      return;
+    }
   } else {
     if (snapshot.actor.role !== "admin") return;
     if (kind === "volunteer") version = snapshot.volunteers.find((a) => a.id === id)?.version ?? 0;
@@ -223,7 +245,7 @@ function openEditor(kind: DialogKind, id: string | null = null) {
   lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   dialog.innerHTML = dialogView(snapshot, edit, null, { page: ui.page, month: ui.month });
   dialog.showModal();
-  const field = dialog.querySelector<HTMLElement>("input:not([type=checkbox]), select, textarea");
+  const field = dialog.querySelector<HTMLElement>("input:not([type=checkbox]):not([type=hidden]), select, textarea");
   field?.focus();
 }
 function exportData() {
@@ -285,8 +307,9 @@ document.addEventListener("click", (event) => {
   else if (action === "navigate" || action === "navigate-settings") {
     event.preventDefault();
     const nextPage = action === "navigate-settings" ? "settings" : target.dataset.page as Page;
-    ui.page = nextPage === "my-area" && !canViewMyArea(snapshot) ? "schedule" : nextPage;
-    ui.query = ""; ui.area = "all"; ui.pendingOnly = false;
+    ui.page = allowedPages(snapshot).includes(nextPage) ? nextPage : "schedule";
+    ui.query = ""; ui.area = "all"; ui.pendingOnly = false; ui.statsMonth = "all";
+    ui.attYear = "all"; ui.attMonth = "all"; ui.attTime = "all"; ui.attGroup = "all";
     reconcileSelection();
     render();
     document.querySelector<HTMLElement>("#main")?.focus({ preventScroll: true });
@@ -294,9 +317,17 @@ document.addEventListener("click", (event) => {
   } else if (action === "mode") {
     ui.mode = target.dataset.mode === "advanced" ? "advanced" : "simple";
     render();
+  } else if (action === "stats-sort") {
+    const sort = target.dataset.sort;
+    ui.statsSort = sort === "asc" || sort === "name" ? sort : "desc";
+    render();
+  } else if (action === "att-granularity") {
+    const gran = target.dataset.granularity;
+    ui.attGranularity = gran === "day" || gran === "month" ? gran : "meeting";
+    render();
   } else if (action === "service") { ui.occurrenceId = target.dataset.id ?? ""; render(); }
   else if (action === "pending") { ui.pendingOnly = !ui.pendingOnly; render(); }
-  else if (action === "clear") { ui.query = ""; ui.area = "all"; ui.pendingOnly = false; render(); }
+  else if (action === "clear") { ui.query = ""; ui.area = "all"; ui.pendingOnly = false; ui.statsMonth = "all"; ui.attYear = "all"; ui.attMonth = "all"; ui.attTime = "all"; ui.attGroup = "all"; render(); }
   else if (action === "previous" || action === "next") {
     const dates = [...new Set(snapshot.occurrences.map((o) => o.date))].sort();
     ui.date = dates[Math.max(0, Math.min(dates.length - 1, dates.indexOf(ui.date) + (action === "next" ? 1 : -1)))];
@@ -314,21 +345,76 @@ document.addEventListener("click", (event) => {
   else if (action === "generate" || action === "import") openEditor(action);
   else {
     const [operation, kind] = (action ?? "").split("-");
-    if ((operation === "edit" || operation === "add") && ["assignment", "volunteer", "service", "position", "grant", "settings"].includes(kind)) {
+    if ((operation === "edit" || operation === "add") && ["assignment", "attendance", "volunteer", "service", "position", "grant", "settings"].includes(kind)) {
       openEditor(kind as DialogKind, target.dataset.id ?? null);
     }
   }
 });
+function syncAttendanceDialog(s: Snapshot) {
+  const dateEl = dialog.querySelector<HTMLInputElement>("#field-date");
+  const timeEl = dialog.querySelector<HTMLInputElement>("#field-time");
+  if (!dateEl || !timeEl) return;
+  const rec = s.attendance.find((r) => r.date === dateEl.value && r.time === timeEl.value.slice(0, 5));
+  for (const g of kidGroupIds) {
+    const input = dialog.querySelector<HTMLInputElement>(`#field-${g}`);
+    if (input) input.value = String(rec ? rec[g] : 0);
+  }
+  const noteEl = dialog.querySelector<HTMLTextAreaElement>("#field-note");
+  if (noteEl) noteEl.value = rec?.note ?? "";
+  const verEl = dialog.querySelector<HTMLInputElement>('input[name="version"]');
+  if (verEl) verEl.value = String(rec?.version ?? 0);
+  const nameEl = dialog.querySelector<HTMLInputElement>("#field-serviceName");
+  if (rec && nameEl) nameEl.value = rec.serviceName;
+  const submitBtn = dialog.querySelector<HTMLButtonElement>('button[type="submit"]');
+  if (submitBtn) submitBtn.textContent = rec ? "Actualizar asistencia" : "Guardar asistencia";
+  const headingEl = dialog.querySelector<HTMLElement>("#dialog-title");
+  if (headingEl) headingEl.textContent = rec ? "Actualizar asistencia Kids." : "Registrar asistencia Kids.";
+}
 document.addEventListener("change", (event) => {
   const target = event.target;
+  if (target instanceof HTMLInputElement && dialog.open && edit?.kind === "attendance" && snapshot && (target.id === "field-date" || target.id === "field-time")) {
+    syncAttendanceDialog(snapshot);
+    return;
+  }
   if (!(target instanceof HTMLSelectElement)) return;
   if (target.name === "role" && dialog.open) {
     const el = dialog.querySelector<HTMLElement>("#coordinator-areas");
     if (el) el.hidden = target.value !== "coordinator";
     return;
   }
+  if (dialog.open && edit?.kind === "attendance" && snapshot) {
+    if (target.name === "slotKey") {
+      const [d, t, name] = target.value.split("|");
+      const dateEl = dialog.querySelector<HTMLInputElement>("#field-date");
+      const timeEl = dialog.querySelector<HTMLInputElement>("#field-time");
+      const nameEl = dialog.querySelector<HTMLInputElement>("#field-serviceName");
+      if (dateEl) dateEl.value = d ?? "";
+      if (timeEl) timeEl.value = t ?? "";
+      if (nameEl) nameEl.value = name ?? "";
+      syncAttendanceDialog(snapshot);
+      return;
+    }
+    if (target.name === "preset") {
+      if (target.value !== "custom") {
+        const [t, name] = target.value.split("|");
+        const timeEl = dialog.querySelector<HTMLInputElement>("#field-time");
+        const nameEl = dialog.querySelector<HTMLInputElement>("#field-serviceName");
+        if (timeEl) timeEl.value = t ?? "09:00";
+        if (nameEl) nameEl.value = name ?? "";
+        syncAttendanceDialog(snapshot);
+      }
+      return;
+    }
+  }
   if (target.id === "date") { ui.date = target.value; reconcileSelection(); }
   else if (target.id === "month") ui.month = target.value;
+  else if (target.id === "stats-month") ui.statsMonth = target.value;
+  else if (target.id === "att-year") { ui.attYear = target.value; ui.attMonth = "all"; }
+  else if (target.id === "att-month") ui.attMonth = target.value;
+  else if (target.id === "att-time") ui.attTime = target.value;
+  else if (target.id === "att-group") {
+    ui.attGroup = target.value === "all" || (kidGroupIds as readonly string[]).includes(target.value) ? target.value as "all" | KidGroupId : "all";
+  }
   else if (target.id === "my-area") {
     if (snapshot && manageableAreas(snapshot).includes(target.value as AreaId)) ui.myArea = target.value as AreaId;
     else return;
@@ -392,6 +478,24 @@ dialog.addEventListener("submit", (event) => {
       if (!api || !snapshot) return;
       if (context.kind === "assignment") {
         await api.rpc("write_assignment", { p_id: context.id!, p_volunteer_id: val("volunteerId") || null, p_note: val("note"), p_version: context.version });
+      } else if (context.kind === "attendance") {
+        const p_date = val("date");
+        const p_time = val("time").slice(0, 5);
+        const p_service_name = val("serviceName") || "Reunión";
+        if (!p_date || !p_time) throw new Error("Indica una fecha y horario válidos.");
+        const parseCount = (fieldName: string, label: string) => {
+          const raw = val(fieldName);
+          const num = Number(raw);
+          if (!raw || !Number.isInteger(num) || num < 0 || num > 500) throw new Error(`${label} debe ser un número entero entre 0 y 500.`);
+          return num;
+        };
+        const p_babies = parseCount("babies", "Babies");
+        const p_kinder = parseCount("kinder", "Kinder");
+        const p_kids = parseCount("kids", "Kids");
+        const p_preteens = parseCount("preteens", "Preteens");
+        const p_version = Number(val("version") || context.version || 0);
+        await api.rpc("save_attendance", { p_date, p_time, p_service_name, p_babies, p_kinder, p_kids, p_preteens, p_note: val("note"), p_version });
+        success = "Asistencia Kids guardada en la base de datos compartida.";
       } else if (context.kind === "volunteer") {
         if (isActive && !selectedAreas.length) throw new Error("Selecciona al menos un área para una persona activa.");
         await api.rpc("save_volunteer", { p_id: context.id, p_name: val("name"), p_areas: selectedAreas, p_active: isActive, p_note: val("note"), p_version: context.version });

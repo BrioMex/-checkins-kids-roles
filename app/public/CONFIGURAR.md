@@ -22,6 +22,8 @@ La migración habilita RLS y concede a los usuarios autenticados solo lectura se
 
 Si ya creaste la base con una versión anterior y al importar aparece `DELETE requires a WHERE clause` (código `21000`), ejecuta en el SQL Editor el contenido completo de `app\supabase\migrations\202611030002_import_safe_delete.sql` y vuelve a intentar la importación. Esta actualización solo reemplaza la función de importación; no recrea tablas ni borra datos al ejecutarse. Conserva los permisos y la transacción de importación. No desactives las protecciones de Supabase ni vuelvas a ejecutar la migración inicial sobre una base existente.
 
+Para activar el registro y gráficas de **Asistencia Kids** y el perfil **Observador**, ejecuta una sola vez en el SQL Editor el contenido completo de `app\supabase\migrations\202611240001_kids_attendance.sql`. Agrega el perfil `observer`, crea la tabla `public.kids_attendance`, aplica RLS y permisos de consulta/escritura (administración, coordinación, observador en consulta y voluntarios rolados en Check-in ese día) y actualiza `read_workspace` sin afectar los datos existentes. Es segura de volver a ejecutar si aplicaste una versión preliminar.
+
 En **Database / Replication** o la sección de **Realtime** de tu Dashboard, verifica que `public.workspace_version` pertenezca a la publicación `supabase_realtime`. La migración lo añade si la publicación existe. No necesitas habilitar Realtime para el resto de las tablas: solo se anuncia un cambio de versión y los clientes autorizados vuelven a consultar.
 
 ## 3. Activar Google
@@ -51,9 +53,10 @@ Esto solo lo puede hacer quien controla el proyecto. Ningún visitante puede aut
 
 Después del primer acceso podrás autorizar al resto desde **Configuración / Acceso del equipo**:
 
-- Administrador: gestiona todo.
-- Coordinador: asigna únicamente en sus áreas; consulta el resto.
-- Voluntario: consulta, sin edición.
+- Administrador: gestiona todo (puede registrar Asistencia Kids de cualquier fecha, incluidos meses y años anteriores sin calendario generado).
+- Coordinador: asigna únicamente en sus áreas, consulta el resto y registra/edita Asistencia Kids del mes corriente.
+- Observador: solo consulta Roles por área, Estadísticas y Asistencia Kids, sin edición.
+- Voluntario: consulta roles, sin edición (si está rolado en Check-in el día corriente, puede ver y registrar Asistencia Kids de hoy).
 
 Vincula cada cuenta con una persona del directorio para **Mi participación**. Una persona del directorio no necesita cuenta para ser asignada. La lista de correos autorizados solo se entrega a administración.
 
