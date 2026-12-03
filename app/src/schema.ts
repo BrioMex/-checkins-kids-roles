@@ -105,6 +105,24 @@ export function monthBounds(dateStr: string) {
   const ym = dateStr.slice(0, 7);
   return { start: `${ym}-01`, end: `${ym}-${String(lastDay).padStart(2, "0")}` };
 }
+function addDays(isoDate: string, days: number) {
+  const d = new Date(`${isoDate}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+export function nextWeekendRange(currentDate: string, availableDates: string[] = []): { start: string; end: string } {
+  const dow = new Date(`${currentDate}T12:00:00Z`).getUTCDay();
+  const start = dow === 0 || dow === 6 ? currentDate : addDays(currentDate, 6 - dow);
+  const end = dow === 0 ? currentDate : addDays(start, 1);
+  if (!availableDates.length || availableDates.some((d) => d >= start && d <= end)) {
+    return { start, end };
+  }
+  const next = availableDates.find((d) => d >= currentDate) ?? availableDates.at(-1)!;
+  const nextDow = new Date(`${next}T12:00:00Z`).getUTCDay();
+  if (nextDow === 6) return { start: next, end: addDays(next, 1) };
+  if (nextDow === 0) return { start: addDays(next, -1), end: next };
+  return { start: next, end: next };
+}
 export function allowedPages(snapshot: Snapshot): PageId[] {
   if (snapshot.actor.role === "observer") return ["schedule", "stats", "attendance"];
   return [

@@ -1,6 +1,6 @@
 import "./styles.css";
 import { ApiError, WorkspaceApi, configuration } from "./api";
-import { allowedPages, canEdit, canRecordAnyAttendance, canRecordAttendanceDate, kidGroupIds, manageableAreas, today, type AreaId, type KidGroupId, type Snapshot } from "./schema";
+import { allowedPages, canEdit, canRecordAnyAttendance, canRecordAttendanceDate, kidGroupIds, manageableAreas, monthBounds, nextWeekendRange, today, type AreaId, type KidGroupId, type Snapshot } from "./schema";
 import { dialogView, type EditContext, type DialogKind } from "./dialogs";
 import { readWorkbook, type WorkbookPayload } from "./importer";
 import { gateView, workspaceView, type Page, type ViewState } from "./view";
@@ -101,6 +101,9 @@ function clearWorkspace() {
 }
 function clearPrint() {
   printRoot.replaceChildren();
+  delete printRoot.dataset.printCommunity;
+  delete printRoot.dataset.printFilters;
+  delete printRoot.dataset.printRead;
   document.body.classList.remove("printing-roles");
 }
 window.addEventListener("beforeprint", () => fitPrintPages(printRoot));
@@ -243,7 +246,7 @@ function openEditor(kind: DialogKind, id: string | null = null) {
   edit = { kind, id, version };
   importPayload = null;
   lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  dialog.innerHTML = dialogView(snapshot, edit, null, { page: ui.page, month: ui.month });
+  dialog.innerHTML = dialogView(snapshot, edit, null, { page: ui.page, date: ui.date, month: ui.month });
   dialog.showModal();
   const field = dialog.querySelector<HTMLElement>("input:not([type=checkbox]):not([type=hidden]), select, textarea");
   field?.focus();
@@ -372,14 +375,43 @@ function syncAttendanceDialog(s: Snapshot) {
 }
 document.addEventListener("change", (event) => {
   const target = event.target;
-  if (target instanceof HTMLInputElement && dialog.open && edit?.kind === "attendance" && snapshot && (target.id === "field-date" || target.id === "field-time")) {
-    syncAttendanceDialog(snapshot);
-    return;
+  if (target instanceof HTMLInputElement && dialog.open && snapshot) {
+    if (edit?.kind === "attendance" && (target.id === "field-date" || target.id === "field-time")) {
+      syncAttendanceDialog(snapshot);
+      return;
+    }
+    if (edit?.kind === "print" && (target.id === "field-start" || target.id === "field-end")) {
+      const rangeEl = dialog.querySelector<HTMLSelectElement>("#field-range");
+      if (rangeEl) rangeEl.value = "custom";
+      return;
+    }
   }
   if (!(target instanceof HTMLSelectElement)) return;
   if (target.name === "role" && dialog.open) {
     const el = dialog.querySelector<HTMLElement>("#coordinator-areas");
     if (el) el.hidden = target.value !== "coordinator";
+    return;
+  }
+  if (dialog.open && edit?.kind === "print" && target.name === "range" && snapshot) {
+    const startEl = dialog.querySelector<HTMLInputElement>("#field-start");
+    const endEl = dialog.querySelector<HTMLInputElement>("#field-end");
+    if (!startEl || !endEl) return;
+    const dates = [...new Set(snapshot.occurrences.map((o) => o.date))].sort();
+    if (target.value === "weekend") {
+      const w = nextWeekendRange(today(snapshot.settings.timezone), dates);
+      startEl.value = w.start;
+      endEl.value = w.end;
+    } else if (target.value === "selected" && ui.date) {
+      startEl.value = ui.date;
+      endEl.value = ui.date;
+    } else if (target.value === "month" && ui.month) {
+      const b = monthBounds(`${ui.month}-01`);
+      startEl.value = b.start;
+      endEl.value = b.end;
+    } else if (target.value === "all" && dates.length) {
+      startEl.value = dates[0];
+      endEl.value = dates[dates.length - 1];
+    }
     return;
   }
   if (dialog.open && edit?.kind === "attendance" && snapshot) {
@@ -450,9 +482,9 @@ dialog.addEventListener("submit", (event) => {
   const errorElement = dialog.querySelector<HTMLElement>("#form-error")!;
   if (context.kind === "print") {
     try {
-      const range = val("range");
-      if (range !== "selected" && range !== "month" && range !== "all") throw new Error("Selecciona las fechas que quieres imprimir.");
-      printRoot.innerHTML = printView(snapshot, ui, range);
+      const start = val("start");
+      const end = val("end");
+      printRoot.innerHTML = printView(snapshot, ui, { start, end });
       document.body.classList.add("printing-roles");
       fitPrintPages(printRoot);
       closeDialog();

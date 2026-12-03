@@ -249,7 +249,7 @@ test("imprime el día en cinco tablas cruzadas y conserva la búsqueda al imprim
     await expect(root).toBeEmpty();
   } finally { await mock.close(); }
 });
-test("imprime todos los días en hojas separadas respetando área y pendientes", async ({ context, page }, info) => {
+test("agrupa varios días de una sola área en la misma hoja sin dejar espacios en blanco", async ({ context, page }, info) => {
   const mock = await backend();
   try {
     await mock.db.exec("select public.generate_schedule('2099-01-11','2099-01-11')");
@@ -263,16 +263,17 @@ test("imprime todos los días en hojas separadas respetando área y pendientes",
     await page.locator('[data-action="pending"]').click();
     await requestPrint(page, "all");
     const root = page.locator("#print-roles");
-    await expect(root.locator(".print-sheet")).toHaveCount(2);
-    await expect(root.locator(".print-sheet").nth(0)).toHaveAttribute("data-date", "2099-01-04");
-    await expect(root.locator(".print-sheet").nth(1)).toHaveAttribute("data-date", "2099-01-11");
+    await expect(root.locator(".print-sheet")).toHaveCount(1);
+    await expect(root.locator(".print-day-block")).toHaveCount(2);
+    await expect(root.locator(".print-day-block").nth(0)).toHaveAttribute("data-date", "2099-01-04");
+    await expect(root.locator(".print-day-block").nth(1)).toHaveAttribute("data-date", "2099-01-11");
     await expect(root.getByRole("table", { name: "Kinder", exact: true })).toHaveCount(2);
     await expect(root.getByRole("table")).toHaveCount(2);
     await expect(root).not.toContainText("Clara Ejemplo");
     await expect(root.getByRole("row", { name: /Maestro\/a/ }).first().locator("td").first()).toHaveText("—");
     await expect(root).toContainText("Solo pendientes");
     const pdf = await page.pdf({ path: info.outputPath("roles-por-dia.pdf"), preferCSSPageSize: true, printBackground: true });
-    expect(pdf.toString("latin1").match(/\/Type\s*\/Page\b/g)).toHaveLength(2);
+    expect(pdf.toString("latin1").match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
   } finally { await mock.close(); }
 });
 test("ajusta notas extensas a una hoja y permite imprimir en modo de consulta sin retener datos al salir", async ({ context, page }, info) => {
@@ -432,7 +433,10 @@ test("Roles de mi área solo es visible para coordinación y administración, y 
     await expect(page.locator(".month-day")).toHaveCount(1);
     await expect(page.locator('.month-day[data-date="2099-02-01"]')).toBeVisible();
     await page.getByRole("button", { name: "Imprimir rol", exact: true }).click();
-    await expect(page.getByLabel("Fechas a imprimir")).toHaveValue("month");
+    await expect(page.getByLabel("Fechas a imprimir")).toHaveValue("weekend");
+    await page.getByLabel("Desde", { exact: true }).fill("2099-02-01");
+    await page.getByLabel("Hasta (incluido)", { exact: true }).fill("2099-02-01");
+    await expect(page.getByLabel("Fechas a imprimir")).toHaveValue("custom");
     await page.getByRole("button", { name: "Imprimir", exact: true }).click();
     const root = page.locator("#print-roles");
     await expect(root.locator(".print-sheet")).toHaveCount(1);

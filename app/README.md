@@ -35,7 +35,7 @@ La publicación automática en GitHub Pages está en `..\.github\workflows\pages
 
 Para compilar manualmente el repositorio `BrioMex/-checkins-kids-roles`, usa `npm run build -- --base=/-checkins-kids-roles/`. El workflow detecta la ruta automáticamente.
 
-**Imprimir rol:** permite elegir el día seleccionado o todos los días, con una hoja por fecha. Cada área tiene una tabla de puestos (filas) frente a todos los horarios de servicio (columnas). Conserva los filtros de área, nombre, pendientes y Mi participación; omite fechas sin coincidencias. Incluye notas y reduce el contenido si hace falta para ajustar cada día a Carta; con muchos puestos o notas la letra puede quedar pequeña.
+**Imprimir rol:** permite imprimir por intervalo de fechas (`Desde` y `Hasta`), predefinido al siguiente fin de semana y con accesos rápidos (día seleccionado, mes o todos los días). Agrupa varias fechas en una misma hoja Carta cuando caben para evitar espacios en blanco innecesarios (por ejemplo, al filtrar una sola área). Cada área tiene una tabla de puestos (filas) frente a todos los horarios de servicio (columnas). Conserva los filtros de área, nombre, pendientes y Mi participación; omite fechas sin coincidencias. Incluye notas y reduce el contenido si un solo día excede una hoja Carta.
 
 Los puestos inactivos sin asignar no aparecen en roles, contadores ni impresión. Si tienen personas asignadas, se conservan visibles como inactivos. Reactivar un puesto recupera sus espacios ya generados, sin perder notas ni participaciones.
 

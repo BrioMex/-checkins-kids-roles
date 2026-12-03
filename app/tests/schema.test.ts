@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { configuration, WorkspaceApi } from "../src/api";
-import { quarterEnd, escapeHtml, allowedPages, canViewAttendance, canViewMyArea, canViewStats, manageableAreas, type Snapshot } from "../src/schema";
+import { quarterEnd, escapeHtml, allowedPages, canViewAttendance, canViewMyArea, canViewStats, manageableAreas, nextWeekendRange, type Snapshot } from "../src/schema";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -35,6 +35,18 @@ describe("configuración y fechas", () => {
   it("calcula tres meses sin desbordar meses cortos", () => {
     expect(quarterEnd("2026-11-03")).toBe("2027-02-02");
     expect(quarterEnd("2026-11-30")).toBe("2027-02-27");
+  });
+  it("calcula el fin de semana siguiente como rango predefinido para impresión", () => {
+    // Jueves 3 dic 2026 -> sábado 5 a domingo 6 dic 2026
+    expect(nextWeekendRange("2026-12-03")).toEqual({ start: "2026-12-05", end: "2026-12-06" });
+    // Lunes 30 nov 2026 -> sábado 5 a domingo 6 dic 2026
+    expect(nextWeekendRange("2026-11-30")).toEqual({ start: "2026-12-05", end: "2026-12-06" });
+    // Sábado 5 dic 2026 -> sábado 5 a domingo 6 dic 2026
+    expect(nextWeekendRange("2026-12-05")).toEqual({ start: "2026-12-05", end: "2026-12-06" });
+    // Domingo 6 dic 2026 -> domingo 6 dic 2026
+    expect(nextWeekendRange("2026-12-06")).toEqual({ start: "2026-12-06", end: "2026-12-06" });
+    // Si no hay fechas en ese fin de semana, toma el siguiente fin de semana disponible en el calendario
+    expect(nextWeekendRange("2026-12-03", ["2099-01-04", "2099-01-11"])).toEqual({ start: "2099-01-03", end: "2099-01-04" });
   });
   it("escapa valores introducidos por las personas antes de mostrarlos", () => {
     expect(escapeHtml('<img src=x onerror="alert(1)">')).toBe("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
